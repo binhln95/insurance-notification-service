@@ -1,0 +1,29 @@
+# Deployment descriptor of insurance-notification-service (project metadata, not a CloudFormation template).
+#
+# insurance-platform-infrastructure/scripts/deploy-service.sh turns this file, with environments/<env>.yaml merged
+# over it, into an ECS task definition and deploys it to the ECS service that the infrastructure created
+# (stack Insurance-<env>-Notification). Run by the deploy-dev job of .github/workflows/ci-cd.yml.
+#
+# Change memory, environment or secrets here and push to main: the next deploy applies them.
+service:
+  name: notification
+  repository: insurance-notification-service
+  healthCheckPath: /health
+
+ecs:
+  service: notification
+  ecrRepository: insurance/notification
+
+container:
+  # Other containers reach it as http://notification:8080 (ECS Service Connect name set by the infrastructure).
+  port: 8080
+  memoryReservationMiB: 256
+  memoryLimitMiB: 512
+  # The app reads one connection string, but ECS injects the password on its own (DB_PASSWORD), so the shell
+  # assembles the connection string just before it starts the app. RDS PostgreSQL 16 requires TLS.
+  entryPoint:
+    - sh
+    - -c
+    - 'export ConnectionStrings__NotificationDb="Host=$DB_HOST;Port=$DB_PORT;Database=$DB_NAME;Username=$DB_USER;Password=$DB_PASSWORD;SSL Mode=Require" && exec dotnet NotificationService.Api.dll'
+  environment:
+    DB_NAME: notification

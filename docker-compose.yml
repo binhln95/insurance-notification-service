@@ -1,0 +1,101 @@
+# Local stack: Notification API + its own PostgreSQL + LocalStack (SNS, SQS, SES).
+#
+#   make up        (or: docker compose up -d --build)   API on http://localhost:5009/graphql
+#   make deps      database + LocalStack only, for `dotnet run` / F5
+#   make help      every shortcut
+#
+# Settings come from .env (copy .env.example; every value has a default, so .env is optional).
+
+name: insurance-notification-service
+
+services:
+  notification-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: insurance-notification-api:local
+    container_name: insurance-notification-api
+    restart: unless-stopped
+    ports:
+      - "${NOTIFICATION_API_PORT:-5009}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__NotificationDb: "Host=notification-db;Port=5432;Database=${POSTGRES_DB:-notification};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-postgres}"
+      Database__ApplyMigrationsOnStartup: "true"
+      Database__SeedDefaultTemplates: "true"
+      Jwt__Authority: "${IDENTITY_AUTHORITY:-http://host.docker.internal:5007}"
+      # TEMPORARY dev switch: true = no token check; X-Tenant-Id / X-User-Id / X-Customer-Id / X-Permissions headers play the caller.
+      Auth__Disabled: "${AUTH_DISABLED:-true}"
+      # E-mail goes to LocalStack SES (read it with `make emails`); SMS and push are logged only.
+      Providers__Email__Provider: "${EMAIL_PROVIDER:-ses}"
+      Providers__Email__FromAddress: no-reply@insurance.local
+      Providers__Sms__Provider: "${SMS_PROVIDER:-development}"
+      Providers__Push__Provider: development
+      # SNS, SQS and SES on LocalStack (dummy credentials; LocalStack does not check them).
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      Messaging__Aws__Region: ap-southeast-1
+      Messaging__Aws__ServiceUrl: http://localstack:4566
+      Messaging__Sqs__QueueUrl: http://localstack:4566/000000000000/insurance-local-notification-inbox
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # needed on Linux; harmless on macOS/Windows
+    depends_on:
+      notification-db:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+    networks: [default, insurance-platform]
+    healthcheck:
+      # The runtime image has no curl: ask /health/ready (database reachable) over bash's /dev/tcp.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  notification-db:
+    image: postgres:16-alpine
+    container_name: insurance-notification-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-notification}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${NOTIFICATION_DB_PORT:-15439}:5432"
+    volumes:
+      - notification-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Topics, the inbox queue and the SES identity, created by scripts/localstack/init-aws.sh when LocalStack is ready.
+  localstack:
+    image: localstack/localstack:4.4
+    container_name: insurance-notification-localstack
+    restart: unless-stopped
+    environment:
+      SERVICES: sns,sqs,ses
+      AWS_DEFAULT_REGION: ap-southeast-1
+      SQS_ENDPOINT_STRATEGY: path
+    ports:
+      - "${LOCALSTACK_PORT:-4571}:4566"
+    volumes:
+      - ./scripts/localstack/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
+    healthcheck:
+      # Healthy once the init script has run (the SES sender is verified last).
+      test: ["CMD-SHELL", "awslocal ses list-identities --region ap-southeast-1 | grep -q no-reply@insurance.local"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  notification-db-data:
+
+networks:
+  # Shared with the GraphQL gateway (insurance-graphql-gateway), which can reach this API as insurance-notification-api:8080.
+  insurance-platform:
+    name: insurance-platform
+    external: true

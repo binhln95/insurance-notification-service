@@ -1,0 +1,8 @@
+{
+  "dotnet.defaultSolution": "NotificationService.sln",
+  "dotnet.testWindow.useTestingPlatformProtocol": false,
+  "files.exclude": {
+    "**/bin": true,
+    "**/obj": true
+  }
+}

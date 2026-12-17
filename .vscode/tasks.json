@@ -1,0 +1,36 @@
+{
+  // Full path to the dotnetup SDK (10.0.400, see global.json): VS Code opened from the Dock may not have dotnet on its PATH.
+  // dotnet installed elsewhere? Change the path here and in launch.json.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build",
+      "command": "${userHome}/Library/Application Support/dotnetup/dotnet/dotnet",
+      "type": "process",
+      "args": [
+        "build",
+        "${workspaceFolder}/NotificationService.sln",
+        "/property:GenerateFullPaths=true",
+        "/consoleloggerparameters:NoSummary"
+      ],
+      "problemMatcher": "$msCompile",
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "test",
+      "command": "${userHome}/Library/Application Support/dotnetup/dotnet/dotnet",
+      "type": "process",
+      "args": ["test", "${workspaceFolder}/NotificationService.sln"],
+      "problemMatcher": "$msCompile",
+      "group": { "kind": "test", "isDefault": true }
+    },
+    {
+      "label": "watch",
+      "command": "${userHome}/Library/Application Support/dotnetup/dotnet/dotnet",
+      "type": "process",
+      "args": ["watch", "run", "--project", "${workspaceFolder}/src/NotificationService.Api"],
+      "problemMatcher": "$msCompile",
+      "isBackground": true
+    }
+  ]
+}

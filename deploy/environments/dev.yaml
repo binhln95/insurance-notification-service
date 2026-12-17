@@ -1,0 +1,37 @@
+# dev environment, merged over ../service.yaml.
+# {{ssm:<name>}} is replaced at deploy time with that SSM parameter, written by insurance-platform-infrastructure
+# (stacks Insurance-dev-Database and Insurance-dev-Notification).
+# Never put a secret value here: `secrets` hold ARNs, and ECS injects the values when the container starts.
+region: ap-southeast-1
+
+ecs:
+  cluster: insurance-dev
+
+container:
+  environment:
+    ASPNETCORE_ENVIRONMENT: Production
+    # No separate migration step yet: the service migrates its own database at startup, then adds missing
+    # platform default templates (existing ones are never overwritten).
+    Database__ApplyMigrationsOnStartup: "true"
+    Database__SeedDefaultTemplates: "true"
+    DB_HOST: "{{ssm:/insurance/dev/platform/database/host}}"
+    DB_PORT: "{{ssm:/insurance/dev/platform/database/port}}"
+    # Signing keys come from Identity over the internal network (Service Connect), never the public gateway.
+    Jwt__Authority: http://identity:8080
+    Jwt__RequireHttpsMetadata: "false"
+    # SQS/SES/SNS: credentials come from the task role (granted by the Notification stack).
+    Messaging__Aws__Region: ap-southeast-1
+    Messaging__Sqs__QueueUrl: "{{ssm:/insurance/dev/notification/inbox-queue-url}}"
+    # E-mail through SES; the configuration set reports Delivery/Bounce/Complaint back to the inbox.
+    Providers__Email__Provider: ses
+    Providers__Email__FromAddress: "{{ssm:/insurance/dev/notification/sender-address}}"
+    Providers__Email__ConfigurationSetName: "{{ssm:/insurance/dev/notification/ses-configuration-set}}"
+    # SMS through SNS direct publish (needs an SNS SMS sandbox exit / origination identity before real use).
+    Providers__Sms__Provider: sns
+    # No push vendor yet: push notifications fail as provider.not_configured.
+    Providers__Push__Provider: none
+    # Send traces and metrics to the platform's collector once it runs in dev; unset = no export.
+    # OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  secrets:
+    DB_USER: "{{ssm:/insurance/dev/platform/database/secret-arn}}:username::"
+    DB_PASSWORD: "{{ssm:/insurance/dev/platform/database/secret-arn}}:password::"

@@ -1,0 +1,45 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "NotificationService.Api (Debug)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      // Full path, as in tasks.json: does not depend on VS Code's PATH.
+      "program": "${userHome}/Library/Application Support/dotnetup/dotnet/dotnet",
+      "args": ["${workspaceFolder}/src/NotificationService.Api/bin/Debug/net8.0/NotificationService.Api.dll"],
+      "cwd": "${workspaceFolder}/src/NotificationService.Api",
+      "stopAtEntry": false,
+      // HTTP only: skips a certificate check that needs dotnet on the PATH.
+      "checkForDevCert": false,
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "\\bNow listening on:\\s+(https?://\\S+)",
+        "uriFormat": "%s/graphql/"
+      },
+      "env": {
+        // Lets the net8.0 app run when only a newer .NET runtime (e.g. 10) is installed.
+        "DOTNET_ROLL_FORWARD": "Major",
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://localhost:5009",
+        "Database__ApplyMigrationsOnStartup": "true",
+        // LocalStack does not check credentials, but the AWS SDK needs some.
+        "AWS_ACCESS_KEY_ID": "test",
+        "AWS_SECRET_ACCESS_KEY": "test"
+      }
+    },
+    {
+      "name": "NotificationService.Api (C# Dev Kit)",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/src/NotificationService.Api/NotificationService.Api.csproj",
+      "launchConfigurationId": "TargetFramework=;http"
+    },
+    {
+      "name": "Attach to process",
+      "type": "coreclr",
+      "request": "attach"
+    }
+  ]
+}

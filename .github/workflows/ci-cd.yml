@@ -1,0 +1,141 @@
+name: CI/CD
+
+# One pipeline for insurance-notification-service:
+#
+#   build ──► test ──► deploy-dev        (deploy-dev: only for main, on push or a manual run)
+#
+# Pull requests and other branches stop after test. A push to main deploys exactly the commit it tested.
+# Deploying uses insurance-platform-infrastructure's reusable workflow (scripts/deploy-service.sh): it renders
+# deploy/service.yaml + deploy/environments/dev.yaml into an ECS task definition, builds and pushes the image,
+# and updates the ECS service "notification" in cluster "insurance-dev".
+#
+# The AWS account defaults to dev (925126087404); repository variable AWS_ACCOUNT_ID overrides it.
+# The AWS deploy role insurance-dev-deploy-notification (stack Insurance-dev-Notification) trusts this repository's
+# main branch only, in both OIDC subject formats GitHub sends (legacy and immutable ids).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer run on the same PR cancels the older one. On main, runs queue instead: cancelling would stop a
+# deployment half-way.
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+  CONFIGURATION: Release
+
+jobs:
+  # ------------------------------------------------------------------------------------------------- CI
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The SDK version comes from global.json; the projects target net8.0.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          dotnet-version: 8.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore NotificationService.sln
+
+      - name: Build
+        run: dotnet build NotificationService.sln --configuration "$CONFIGURATION" --no-restore
+
+      # Hand the compiled output to the test job so it does not build again.
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: |
+            src/*/bin/${{ env.CONFIGURATION }}
+            src/*/obj
+            tests/*/bin/${{ env.CONFIGURATION }}
+            tests/*/obj
+          retention-days: 1
+
+  test:
+    name: Test
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          dotnet-version: 8.0.x
+
+      # Same key as the build job, so this is a cache hit and restore below is offline-fast.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output
+
+      - name: Restore
+        run: dotnet restore NotificationService.sln
+
+      # Integration tests use Testcontainers to start PostgreSQL in Docker, which ubuntu-latest provides.
+      - name: Test
+        run: >
+          dotnet test NotificationService.sln
+          --configuration "$CONFIGURATION" --no-build --no-restore
+          --logger trx
+          --results-directory TestResults
+          --collect "XPlat Code Coverage"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+          retention-days: 14
+
+  # ------------------------------------------------------------------------------------------------- CD
+  deploy-dev:
+    name: Deploy to dev
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC -> AWS role insurance-dev-deploy-notification
+    uses: binhln95/insurance-platform-infrastructure/.github/workflows/deploy-service.yml@main
+    with:
+      environment: dev
+      # Repository variable AWS_ACCOUNT_ID overrides the dev account (also in the infrastructure's dev config).
+      aws-account-id: ${{ vars.AWS_ACCOUNT_ID || '925126087404' }}
+      ref: ${{ github.sha }}
